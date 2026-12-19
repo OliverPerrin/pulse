@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#15171c" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'" />
+    <title>Usage Pulse — AI coding usage</title>
+    <link rel="icon" href="icon.png" type="image/png" />
+    <link rel="stylesheet" href="fonts/fonts.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="boot-screen" aria-hidden="true"><span class="brand-mark"><img src="icon.png" alt="" /></span><p>Waking local adapters</p></div>
+
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Primary navigation">
+        <a class="brand" href="#top" aria-label="Usage Pulse home">
+          <span class="brand-mark"><img src="icon.png" alt="" /></span>
+          <span class="brand-copy"><strong>pulse</strong><small>Usage intelligence</small></span>
+        </a>
+
+        <nav class="nav-list">
+          <a class="nav-item active" href="#limits" title="Current allowance"><span class="icon" data-icon="shield"></span><span>Current allowance</span></a>
+          <a class="nav-item" href="#attention" title="Alerts and balances"><span class="icon" data-icon="alert"></span><span>Alerts and balances</span><em id="nav-alert-count">00</em></a>
+          <a class="nav-item" href="#usage" title="Usage history"><span class="icon" data-icon="bar-chart"></span><span>Usage history</span></a>
+          <a class="nav-item" href="#usage-insights" title="Usage patterns"><span class="icon" data-icon="trend-up"></span><span>Usage patterns</span></a>
+          <a class="nav-item" href="#sources" title="Local sources"><span class="icon" data-icon="grid"></span><span>Local sources</span></a>
+          <a class="nav-item" href="#breakdown" title="Models"><span class="icon" data-icon="layers"></span><span>Models</span></a>
+          <a class="nav-item" href="#activity-log" title="Recent activity"><span class="icon" data-icon="activity"></span><span>Recent activity</span></a>
+        </nav>
+
+        <div class="sidebar-bottom">
+          <div class="sidebar-status"><span class="status-dot"></span><span><strong id="sidebar-status">Local sync online</strong><small id="sidebar-status-detail"></small></span></div>
+          <button class="nav-item" id="sidebar-compact-button" type="button" title="Compact view"><span class="icon" data-icon="panel"></span><span>Compact view</span></button>
+          <button class="nav-item" id="settings-button" type="button" title="Settings" aria-controls="settings-panel" aria-expanded="false"><span class="icon" data-icon="settings"></span><span>Settings</span></button>
+        </div>
+      </aside>
+
+      <main class="main-content" id="top">
+        <header class="topbar">
+          <strong>Usage Pulse</strong>
+          <div class="topbar-actions">
+            <span class="topbar-time"><span class="status-dot"></span><span id="topbar-sync-label">Reading local sources…</span></span>
+            <button class="icon-button" id="topbar-refresh" type="button" aria-label="Refresh usage" title="Refresh usage"><span class="icon" data-icon="refresh"></span></button>
+            <button class="icon-button" id="compact-view-button" type="button" aria-label="Open compact view" title="Compact menu-bar view"><span class="icon" data-icon="panel"></span></button>
+            <button class="icon-button" id="notifications-button" type="button" aria-label="Open notifications" aria-controls="notifications-panel" aria-expanded="false"><span class="icon" data-icon="bell"></span><i class="notification-dot" id="notification-dot" hidden></i></button>
+          </div>
+        </header>
+
+        <div class="page-wrap">
+          <section class="page-heading" id="overview">
+            <div>
+              <h1>Your coding capacity</h1>
+              <p>Your coding accounts, remaining capacity, and the next reset. All in one place.</p>
+            </div>
+            <div class="heading-actions">
+              <button class="secondary-button" id="provider-setup-button" type="button"><span class="icon" data-icon="plus"></span>Providers</button>
+              <button class="primary-button" id="sync-button" type="button"><span class="icon" data-icon="refresh"></span><span id="sync-label">Sync all</span></button>
+            </div>
+          </section>
+
+          <section class="connection-banner" aria-label="Connection status">
+            <strong id="connection-title">Reading local usage</strong>
+            <button type="button" id="live-toggle"><span class="status-dot"></span><span id="live-toggle-label">Live mode</span></button>
+          </section>
+
+          <section class="limits-section" id="limits">
+            <div class="section-heading"><h2>Current allowance</h2><button class="text-button" type="button" id="limit-help">About limits</button></div>
+            <div class="capacity-summary" id="capacity-summary" aria-live="polite"></div>
+            <div class="subscription-grid" id="subscriptions"></div>
+            <details class="limit-details"><summary>Other local tools <span>Plans and allowance availability</span><span class="icon" data-icon="chevron-down"></span></summary><div class="tool-grid" id="other-tools"></div></details>
+            <details class="limit-details"><summary>All upcoming resets <span id="subscription-count"></span><span class="icon" data-icon="chevron-down"></span></summary><div id="reset-overview"></div></details>
+          </section>
+
+          <details class="disclosure">
+            <summary>Alerts and balances</summary>
+            <section id="attention">
+              <div class="section-heading"><h2>Needs attention</h2><button class="text-button" type="button" id="open-alerts">Open notification center <span class="icon" data-icon="arrow-right"></span></button></div>
+              <div class="attention-grid" id="attention-grid"></div>
+            </section>
+          </details>
+
+          <section class="usage-section" id="usage">
+            <div class="section-heading">
+              <div><h2>Usage history</h2><p>Token activity and estimated API value</p></div>
+              <div class="segmented" role="group" aria-label="Date range">
+                <button type="button" data-range="7">7 days</button>
+                <button type="button" data-range="30" class="active">30 days</button>
+                <button type="button" data-range="90">90 days</button>
+                <button type="button" data-range="lifetime">Lifetime</button>
+              </div>
+            </div>
+            <div class="metric-strip" id="usage-metrics"></div>
+
+            <article class="card chart-card">
+              <div class="chart-head">
+                <h2 id="chart-title">Daily cost</h2>
+                <div class="segmented" role="group" aria-label="Chart metric"><button class="active" type="button" data-metric="cost">Cost</button><button type="button" data-metric="tokens">Tokens</button></div>
+                <div class="legend" id="chart-legend"></div>
+              </div>
+              <div class="chart-layout">
+                <div class="chart-summary">
+                  <span class="date-range" id="date-range"></span>
+                  <div class="chart-total"><strong id="chart-total"></strong><span id="chart-total-label">API estimate</span></div>
+                  <div class="chart-basis"><span class="icon" data-icon="info"></span><strong id="chart-basis">API estimate</strong><span id="chart-basis-detail">from observed tokens</span><button id="value-help" type="button" aria-label="Explain value terminology">Definitions</button></div>
+                  <div class="provider-breakdown" id="provider-breakdown"></div>
+                </div>
+                <div class="chart-area" id="chart-area">
+                  <div class="chart-y-labels" id="chart-y-labels"></div>
+                  <svg class="usage-chart" id="usage-chart" viewBox="0 0 760 270" preserveAspectRatio="none" role="img" aria-label="Daily usage chart">
+                    <defs>
+                      <linearGradient id="area-codex" x2="0" y2="1"><stop stop-color="#e6e8eb" stop-opacity=".16"/><stop offset="1" stop-color="#e6e8eb" stop-opacity="0"/></linearGradient>
+                      <linearGradient id="area-claude" x2="0" y2="1"><stop stop-color="#ff825f" stop-opacity=".2"/><stop offset="1" stop-color="#ff825f" stop-opacity="0"/></linearGradient>
+                      <linearGradient id="area-commandcode" x2="0" y2="1"><stop stop-color="#b99cff" stop-opacity=".16"/><stop offset="1" stop-color="#b99cff" stop-opacity="0"/></linearGradient>
+                      <linearGradient id="area-cursor" x2="0" y2="1"><stop stop-color="#79a7ff" stop-opacity=".15"/><stop offset="1" stop-color="#79a7ff" stop-opacity="0"/></linearGradient>
+                      <linearGradient id="area-opencode" x2="0" y2="1"><stop stop-color="#64dcc4" stop-opacity=".15"/><stop offset="1" stop-color="#64dcc4" stop-opacity="0"/></linearGradient>
+                    </defs>
+                    <path class="chart-grid-lines" d="M0 24H760M0 96H760M0 168H760M0 240H760"/>
+                    <g id="chart-series"></g>
+                    <line id="chart-hover-line" class="chart-hover-line" y1="24" y2="240" opacity="0"/>
+                    <g id="chart-dots"></g>
+                  </svg>
+                  <div class="chart-x-labels" id="chart-x-labels"></div>
+                  <div class="chart-tooltip" id="chart-tooltip" hidden></div>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <details class="disclosure">
+            <summary>Explore usage patterns</summary>
+            <section id="usage-insights" aria-label="Usage insights"></section>
+            <div class="metric-strip" id="token-metrics"></div>
+            <p class="value-note"><span class="icon" data-icon="info"></span>Cost is an API estimate from observed tokens, like T3 Code usage. Subscription charges are separate. Credit balances are provider-reported.</p>
+          </details>
+
+          <details class="disclosure">
+            <summary>Local sources and sync</summary>
+            <section id="sources">
+              <div class="section-heading"><h2>Local sources</h2><span class="next-poll"><span class="status-dot"></span>Next poll in <b id="next-poll">00:05</b></span><button class="text-button" type="button" id="manage-sources">Manage providers <span class="icon" data-icon="plus"></span></button></div>
+              <div class="sources-grid" id="sources-grid"></div>
+            </section>
+          </details>
+
+          <article class="card" id="breakdown">
+            <div class="section-heading"><h2>Models</h2><div class="segmented"><button type="button" class="active" data-table-mode="model">Model</button><button type="button" data-table-mode="day">Day</button></div></div>
+            <div class="table-filters">
+              <div class="provider-filters" role="group" aria-label="Filter providers"><button type="button" class="active" data-filter="all">All</button><button type="button" data-filter="codex">Codex</button><button type="button" data-filter="claude">Claude</button><button type="button" data-filter="commandcode">Command</button><button type="button" data-filter="cursor">Cursor</button><button type="button" data-filter="opencode">OpenCode</button></div>
+              <label class="search-box"><span class="icon" data-icon="search"></span><input id="table-search" type="search" placeholder="Filter models" aria-label="Filter table" /></label>
+            </div>
+            <div class="table-wrap"><table><thead><tr><th id="breakdown-heading">Model / provider</th><th>API estimate</th><th>Share</th><th>Tokens</th><th></th></tr></thead><tbody id="breakdown-body"></tbody></table></div>
+            <button class="card-action" type="button" id="toggle-rows" hidden></button>
+          </article>
+
+          <article class="card" id="activity-log">
+            <div class="section-heading"><h2>Recent activity</h2></div>
+            <div id="activity-list"></div>
+            <button class="card-action" type="button" id="view-insights">Explore usage insights <span class="icon" data-icon="arrow-right"></span></button>
+          </article>
+
+          <footer class="footer"><span>Usage Pulse</span><span class="mono">LOCAL-FIRST</span><span>Modeled value is not billed spend.</span></footer>
+        </div>
+      </main>
+    </div>
+
+    <div class="panel-scrim" id="panel-scrim" hidden></div>
+
+    <aside class="side-panel" id="notifications-panel" role="dialog" aria-modal="true" aria-labelledby="notifications-title" hidden>
+      <div class="panel-head"><h2 id="notifications-title">Notifications</h2><button class="icon-button" type="button" data-close-panel aria-label="Close notifications"><span class="icon" data-icon="x"></span></button></div>
+      <div class="panel-toolbar"><span id="notification-summary"></span><button type="button" id="mark-all-read">Mark all read</button></div>
+      <div id="notification-list"></div>
+    </aside>
+
+    <aside class="side-panel" id="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+      <div class="panel-head"><h2 id="settings-title">Settings</h2><button class="icon-button" type="button" data-close-panel aria-label="Close settings"><span class="icon" data-icon="x"></span></button></div>
+      <label class="setting-row"><span><strong>Live polling interval</strong><small>How often local adapters refresh.</small></span><select id="poll-interval"><option value="5">5 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></label>
+      <label class="setting-row"><span><strong>Critical headroom alerts</strong><small>Notify when a usage window falls below 20%.</small></span><input id="notify-critical" type="checkbox" /></label>
+      <label class="setting-row"><span><strong>Sync notifications</strong><small>Show informational adapter events.</small></span><input id="notify-sync" type="checkbox" /></label>
+      <label class="setting-row"><span><strong>Compact view by default</strong><small>Open the menu-bar-style summary on launch.</small></span><input id="compact-default" type="checkbox" /></label>
+      <div class="settings-actions"><button class="secondary-button" id="enter-compact" type="button"><span class="icon" data-icon="panel"></span>Open compact view</button><button class="text-button" id="reset-settings" type="button">Restore defaults</button></div>
+      <dl class="definitions" id="limit-definitions">
+        <dt>Remaining allowance</dt><dd>Each gauge shows the lowest known window for that account. A weekly allowance and a short usage window are separate constraints; one exhausted window can block use.</dd>
+        <dt>Reset times</dt><dd>Times use your device’s time zone. A passed reset waits for a fresh provider report before showing new headroom.</dd>
+        <dt>Current, cached, or unknown</dt><dd>Provider-reported limits are current snapshots. Cached limits retain their timestamp. Missing values stay unreported, so an unknown allowance is never shown as 100% available.</dd>
+        <dt>Plans and credits</dt><dd>Plan names are reported by the provider, or labelled configured. Credit balances are separate from subscription allowances. Actual subscription fees are not available from these local sources.</dd>
+      </dl>
+      <dl class="definitions" id="value-definitions">
+        <dt>API-equivalent value</dt><dd>Estimated token value at dashboard reference API rates. It is not an invoice.</dd>
+        <dt>Subscription spend</dt><dd>Recurring plan fees actually paid. Not inferred or included in this dashboard.</dd>
+        <dt>Modeled cache value avoided</dt><dd>Estimated uncached API value avoided by cache reads; not cash saved on a subscription.</dd>
+        <dt>Usage credits available</dt><dd>Remaining balance reported directly by the provider.</dd>
+      </dl>
+    </aside>
+
+    <dialog class="provider-dialog" id="provider-dialog" aria-labelledby="provider-dialog-title">
+      <header class="provider-dialog-head"><span class="brand-mark"><img src="icon.png" alt="" /></span><span>Make yourself at home</span><button class="icon-button" id="close-provider-dialog" type="button" aria-label="Close provider setup"><span class="icon" data-icon="x"></span></button></header>
+      <h2 id="provider-dialog-title">Your tools. All in one place.</h2>
+      <p class="provider-intro">Pulse looks for local CLI profiles, terminal settings, and providers configured in T3 Code. Your existing sign-ins stay with your tools.</p>
+      <div class="profiles-heading"><h3>Found on this Mac</h3><button class="text-button" id="rescan-providers" type="button"><span class="icon" data-icon="refresh"></span>Scan again</button></div>
+      <div id="profiles" class="profiles" aria-live="polite"><p class="empty-copy">Looking for your providers…</p></div>
+      <details class="add-provider" id="add-provider"><summary><span class="icon" data-icon="plus"></span>Add a provider manually</summary>
+        <form id="provider-form" class="provider-form">
+          <div class="form-pair"><label>Provider<select id="provider-kind" name="provider"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="opencode">OpenCode</option></select></label><label>Display name<input name="name" maxlength="64" placeholder="e.g. Work account" required /></label></div>
+          <label>Configuration folder<input id="provider-home" name="home" placeholder="~/.codex-work" required spellcheck="false" autocomplete="off" /><small id="provider-home-help">The CLI home containing your existing configuration and sign-in.</small></label>
+          <label>Executable<input id="provider-command" name="command" placeholder="codex" spellcheck="false" autocomplete="off" /><small>Leave blank to use the standard CLI. Custom paths are supported.</small></label>
+          <button class="secondary-button" id="save-provider" type="submit">Add provider</button>
+        </form>
+      </details>
+      <p class="provider-error" id="provider-error" role="alert" hidden></p>
+      <footer class="provider-dialog-footer"><span class="icon" data-icon="shield"></span><span>Stored on this Mac</span><button class="primary-button" id="finish-provider-setup" type="button">Open dashboard</button></footer>
+    </dialog>
+
+    <section class="compact-dashboard" id="compact-dashboard" aria-label="Usage Pulse compact view">
+      <header class="compact-head"><span class="brand-mark"><img src="icon.png" alt="" /></span><span class="brand-copy"><strong>pulse</strong><small>Usage intelligence</small></span><button class="icon-button" id="compact-sync" type="button" aria-label="Sync now"><span class="icon" data-icon="refresh"></span></button><button class="icon-button" id="exit-compact" type="button" aria-label="Open full dashboard"><span class="icon" data-icon="grid"></span></button></header>
+      <div class="compact-section"><div class="compact-section-head"><span>Subscription usage</span><button type="button" data-target="#limits">Review</button></div><div id="compact-headroom"></div></div>
+      <div class="compact-section"><div class="compact-section-head"><span>Alerts</span><button type="button" id="compact-open-alerts">Open all</button></div><div id="compact-alerts"></div></div>
+      <details class="compact-usage"><summary>Usage summary</summary>
+        <div class="compact-value"><span>Cost</span><strong id="compact-total"></strong><small id="compact-period"></small></div>
+        <div class="compact-status" id="compact-status"></div>
+      </details>
+      <footer class="compact-foot"><span class="status-dot"></span><span id="compact-sync-label">Reading local sources…</span><span id="compact-next-poll">00:05</span></footer>
+    </section>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"><span class="icon" data-icon="check"></span><span id="toast-copy"></span></div>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

@@ -11,7 +11,7 @@ Use Node.js 24 or newer. Clone the repository, run `npm ci`, then `npm start` fo
 - `npm run desktop:smoke` checks the main window and tray on a Mac with a graphical session. It reads local usage; do not attach raw output containing personal data.
 - `npm run desktop:pack` builds an Apple silicon app on macOS.
 
-The server and adapters are in `server.mjs` and `claude-*.mjs`; the shared dashboard is in `app.js`, `index.html`, and the stylesheets. `desktop/` owns Electron integration, `marketing/` the website, and `scripts/` packaging support and the opt-in local updater.
+The server and provider adapters are in `server/`, and the dashboard is in `app/`. `desktop/` owns Electron integration, `marketing/` the website, and `scripts/` the website build and the opt-in local updater. The website demo runs `app/` on the data in `marketing/sample-data.js`, so check it after changing what the API returns.
 
 ## Pull requests
 

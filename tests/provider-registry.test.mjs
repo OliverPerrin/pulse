@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createProviderRegistry, validateProvider } from '../provider-registry.mjs';
+import { createProviderRegistry, validateProvider } from '../server/provider-registry.mjs';
 
 async function fixture(t) {
   const home = await fs.mkdtemp(path.join(tmpdir(), 'pulse-provider-test-'));

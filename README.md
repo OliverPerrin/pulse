@@ -1,141 +1,98 @@
 # Pulse
 
-A local-first macOS desktop app and usage dashboard for Codex, Claude Code, Command Code, Cursor, and OpenCode.
+A local-first macOS app and dashboard for your AI coding usage: live allowances, reset times, tokens, and estimated API cost across Codex, Claude Code, Command Code, Cursor, and OpenCode.
 
-## Get started
+[Download for Mac](https://github.com/OliverPerrin/pulse/releases/latest) · [Website and live demo](https://usagepulse.vercel.app) · [Contribute](CONTRIBUTING.md)
 
-Use Node.js 24 or newer and Git. The desktop app targets Apple silicon Macs; packaging requires macOS. Install and sign in to the coding CLIs you want to monitor. Missing providers stay unavailable.
+![Pulse dashboard with sample data](docs/screenshots/dashboard.webp)
 
-[Download the macOS preview](https://github.com/OliverPerrin/pulse/releases/latest) · [Website](https://usagepulse.vercel.app) · [Contribute](CONTRIBUTING.md)
+The download targets Apple silicon. It is ad-hoc signed and not Apple-notarized, so macOS may ask you to allow it in System Settings → Privacy & Security after the first launch. Only allow an app you trust.
 
-The latest release download is ad-hoc signed and not Apple-notarized. No Apple developer account is needed to build or distribute it through GitHub. macOS may require allowing the app in System Settings → Privacy & Security after the first launch attempt. Only allow an app you trust.
+## Run from source
 
-## Run the local dashboard
+Use Node.js 24 or newer, and sign in to the coding CLIs you want to monitor. Missing providers stay unavailable.
 
 ```bash
 git clone https://github.com/OliverPerrin/pulse.git
 cd pulse
-npm start
-```
+npm start              # Dashboard at http://127.0.0.1:5173, no dependencies needed
 
-Then open <http://127.0.0.1:5173>.
-
-The marketing/download site is available locally at <http://127.0.0.1:5173/marketing/> and in production at <https://usagepulse.vercel.app>.
-
-## Repository and license
-
-Pulse is maintained as one monorepo at <https://github.com/OliverPerrin/pulse>. The Electron app and marketing site deliberately share versioning, icon assets, screenshots, and release links. The source is MIT licensed; see [`LICENSE`](LICENSE).
-
-## Run the desktop app
-
-```bash
-cd pulse
 npm ci
-npm run desktop
+npm run desktop        # The same dashboard in Electron, with a menu-bar item
 ```
 
-Pulse opens the full dashboard in a native Electron window and keeps a menu-bar item alive when the main window closes. The menu-bar title shows the current limit percentages for every configured Codex account (`C1`, `C2`, and `C3`). Clicking it opens a compact per-account view with every active window, remaining percentage, reset time, warnings, balances, costs, tokens, and sync health. Right-click it to open Pulse, force a sync, control launch-at-login, or quit.
+| Command | Purpose |
+| --- | --- |
+| `npm test` | Regression tests on synthetic data |
+| `npm run desktop:smoke` | Checks both desktop windows against a real local snapshot |
+| `npm run desktop:pack` | Builds `release/mac-arm64/Pulse.app` |
+| `npm run desktop:dist` | Builds the DMG in `release/` |
+| `npm run site:build` | Builds the website into `site-dist/` |
 
-The main window resizes down to 720 × 520, remembers its position, size, and maximized state, and moves back onto an available display if a monitor is disconnected. Medium windows use a navigation rail; account cards wrap to their available space. The menu-bar popover fits its display and scrolls when needed.
+## Project layout
 
-The desktop renderer is sandboxed, has Node integration disabled, and communicates through a narrow preload bridge. Packaged builds use a loopback-only server on port `5187`; `npm run desktop` uses its own development profile and port `5188`, so it can launch even while an installed build exists. Both fall back to an available ephemeral port if necessary. The regular `npm start` server remains independent on port `5173`.
+| Folder | Contents |
+| --- | --- |
+| `server/` | Loopback HTTP server, provider adapters, pricing, and caches |
+| `app/` | The dashboard: plain ES modules and one stylesheet, with no build step |
+| `desktop/` | Electron windows, menu bar, and smoke test |
+| `marketing/` | The website. Its demo is `app/` running on sample data |
+| `scripts/` | Website build and the opt-in local updater |
 
-For normal daily use, mount the DMG and drag `Pulse.app` into `/Applications`. This lets macOS register the bundle and bundled icon normally. Quit an older Pulse process before replacing an existing copy. Keep `npm run desktop` for source development.
+## Where the numbers come from
 
-## Verify and package macOS
+Pulse reads local files and asks the CLIs you already signed in to. It never exposes credentials, and it sends no model prompts.
 
-```bash
-npm run desktop:smoke
-npm run desktop:pack
-npm run desktop:dist
-```
+| Provider | Allowance and resets | History |
+| --- | --- | --- |
+| Codex | `account/rateLimits/read` from the CLI | T3 Code cache and local transcripts, topped up from `account/usage/read` |
+| Claude Code | `get_usage` control request to the CLI | T3 Code cache and local transcripts |
+| Command Code | Not reported | Local transcripts |
+| OpenCode | Not reported | `opencode stats` |
+| Cursor | Not reported | Not reported |
 
-The Apple-silicon DMG is written to `release/Pulse-0.1.7-arm64.dmg`. This local build is ad-hoc signed without an Apple developer account; trusted public distribution still needs an Apple Developer ID certificate and notarization. The installed app starts its own loopback server. Its dashboard assets are bundled directly from the same source used by `npm start`.
+- **Cost is an API estimate**, not subscription spend. Tokens are priced with the LiteLLM rate table that T3 Code stores.
+- **Nothing is invented.** A missing or expired allowance shows as unreported, never as 0% or 100%. Cached values are labelled.
+- **Banked resets** appear only when a provider reports them, including an explicit zero.
+- **History works best with T3 Code.** Pulse reads `usage-scan-cache-v*.json` and `usage-model-rates.json` in `~/.t3/userdata`, then adds newer activity from the transcripts. Without those files, history or pricing can be incomplete while live allowances still work.
 
-Verify the packaged app with `release/mac-arm64/Pulse.app/Contents/MacOS/Pulse --smoke-test` (unset `ELECTRON_RUN_AS_NODE` if your terminal sets it). This checks the live API, both renderer surfaces, decoded dashboard images, and exits nonzero on failures.
-
-Versioned DMGs are attached to public GitHub Releases rather than committed to Git or bundled into the Vercel deployment. Source changes do not automatically produce a new downloadable release. Each published release includes a `Pulse-arm64.dmg` asset so the website’s `/releases/latest/download/Pulse-arm64.dmg` link always resolves to the newest published release.
-
-## Automatic local updates after a push
-
-On your Apple silicon Mac, enable the per-user updater once:
-
-```bash
-npm run updater:enable
-```
-
-It checks GitHub `main` every 60 seconds while you are logged in, including pushes made through T3 or another computer. A sleeping/offline Mac catches up on a later check. Rapid successive pushes may be coalesced to the latest commit. Updates are tracked by Git commit, so you do not need to bump the package version for each push; even website-only commits trigger a fresh local build. No Apple developer account is needed.
-
-The updater keeps a private checkout under `~/Library/Application Support/Pulse Updater`; it never checks out, resets, or installs uncommitted changes from your working repository. For each new commit it runs `npm ci`, the tests, an ad-hoc-signed app build, signature verification, and packaged smoke checks. It then replaces `/Applications/Pulse.app` and verifies the installed copy. If Pulse was running, it reopens it and waits for a real dashboard/usage acknowledgement. A closed app stays closed. A failed replacement/startup restores the previous bundle. Preferences and account files are never replaced.
-
-```bash
-npm run updater:status   # Last check, installed commit, and any error
-npm run updater:check    # Check immediately (also works with the agent disabled)
-npm run updater:disable # Stop automatic checks
-```
-
-The LaunchAgent is `~/Library/LaunchAgents/com.usagepulse.updater.plist`. Logs and the transaction journal are in the updater's Application Support directory; the last rollback bundle is `/Applications/.PulseUpdater/previous.app`. Checks are locked against concurrent installs and failed commits retry with backoff. Disable automatic updates before manually restoring a rollback bundle, otherwise the latest commit will be installed again.
-
-This uses Git and your Node/npm installation. The public repository can be cloned without GitHub credentials. Enabling the updater opts into automatically building and running future code from `main`; leave it disabled if you prefer reviewing updates first. The runner is copied to Application Support when enabled, so edits to local updater code do not silently change the background job. Run `updater:enable` again after changing the updater itself or moving Node/npm. The first check rebuilds the current remote commit to establish an installation receipt.
-
-## Build and host the marketing site
-
-```bash
-npm run site:build
-```
-
-This emits a dependency-free static site to `site-dist/`. The root `vercel.json` sets the build command and output directory, so importing the GitHub repository into Vercel is sufficient to enable preview and production deployments. Vercel authentication and GitHub-app access must be completed by the Vercel account owner.
-
-## Product boundaries
-
-Pulse currently includes the existing account, model, history, token, cost, credit, and limit views. It does not add cloud accounts, teams, agent management, or thread handoffs. macOS is the supported desktop target for this first build; Windows and Linux packaging can be added after the macOS behavior is settled.
-
-## Local data behavior
-
-The server reads local transcripts and usage metadata to extract aggregate statistics. It does not expose authentication files or tokens. Codex and Claude records are aggregated from the local T3 transcript cache and priced with the same LiteLLM per-model rate table and cache arithmetic used by T3 Code. The result is an API cost estimate, not subscription spend. Command Code is aggregated from structured local transcripts, and OpenCode is queried through its read-only `stats` command. Cursor stays visible as a connected adapter but contributes no fabricated tokens or cost because its local ACP metadata does not expose usage totals.
-
-On first launch, Pulse discovers standard and alternate Codex/Claude homes, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` in the terminal environment and shell configuration files, installed provider executables, and supported provider entries in T3 Code settings. Shell files are read as text and are never executed. The Providers screen lets you rescan, enable or disable profiles, and add a custom Codex, Claude, or OpenCode configuration folder and executable. It uses existing CLI sign-ins; Pulse does not collect credentials. Detection means a configuration or executable was found, not that authentication succeeded.
-
-Provider selections and setup completion are stored in `~/.config/pulse/providers.json`, shared by localhost and Electron. `PULSE_PROVIDER_CONFIG_PATH` can point to an isolated settings file for verification. Each Codex and Claude profile has independent allowance and reset data. Codex windows and historical usage use the CLI's read-only `account/rateLimits/read` and `account/usage/read` methods. Pulse reconciles account totals with locally priced transcripts and estimates only the uncovered remainder at the observed blended model rate.
-
-Banked resets use Codex's top-level `rateLimitResetCredits.availableCount`, independently of usage credits and remaining quota. Explicit zeroes are preserved. Counts appear on account cards and in the compact view, with cached balances labelled. Claude reset counts are displayed only if its usage response explicitly reports them; the currently installed CLI does not expose a banked-reset field. Pulse does not infer a balance from subscription type, overage spend, or an exhausted window.
-
-Rate limits and account usage arrive through separate CLI responses. Pulse caches the last valid response for each channel for up to 24 hours, so a transient partial poll cannot turn a populated account into zero usage; cached values are explicitly labeled in the interface until a fresh snapshot returns.
+On first launch, Pulse finds standard and alternate Codex and Claude homes, CLI folders named in your shell configuration (read as text, never executed), and providers configured in T3 Code. The Providers screen can rescan, disable a profile, or add one. Choices are stored in `~/.config/pulse/providers.json`.
 
 ## Polling and caching
 
-Both desktop surfaces share the same sync behavior. Live allowances use `/api/allowances`, returning persisted or current evidence immediately while one provider refresh runs in the background. History uses `/api/usage`; after its first load, it returns the latest assembled history while one background refresh runs. Slow history scans no longer block quota cards. The default UI refresh interval is five seconds; Codex probes are cached for ten seconds and Claude usage for one minute, with provider cooldowns respected. Concurrent requests share their in-flight work. The defaults can be overridden with environment variables:
+The dashboard polls every five seconds. `/api/allowances` and `/api/usage` both answer from cache at once while one background refresh runs, so a slow history scan never holds up the allowance cards. Windows that are off screen keep the menu bar current but skip rendering. Override the defaults with environment variables:
 
 | Variable | Default | Covers |
 | --- | --- | --- |
-| `PULSE_SNAPSHOT_TTL_MS` | `15000` | History snapshot background refresh interval and concurrent request de-duplication |
-| `PULSE_CODEX_TTL_MS` | `10000` | Discovered `codex app-server` rate-limit and usage probes |
-| `PULSE_OPENCODE_TTL_MS` | `60000` | The `opencode stats` invocation |
+| `PULSE_SNAPSHOT_TTL_MS` | `15000` | Assembled history |
+| `PULSE_CODEX_TTL_MS` | `10000` | Codex CLI probes |
+| `PULSE_OPENCODE_TTL_MS` | `60000` | `opencode stats` |
+| `PULSE_PROVIDER_CONFIG_PATH` | `~/.config/pulse/providers.json` | Provider settings file |
+| `PULSE_DESKTOP_PORT` | `5187`, or `5188` from source | Desktop server port |
 
-Transcripts are streamed and pre-filtered on raw bytes rather than read into memory, so a multi-hundred-megabyte Codex rollout costs a bounded amount of memory to scan. Command Code transcripts are parsed once per file and reused until the file's size or mtime changes. Dashboard assets are served with an `ETag`, so a reload revalidates instead of re-downloading.
+## Security
 
-A surface that is off screen keeps polling and keeps the menu-bar title current, but defers rebuilding its dashboard markup until it becomes visible again. Compact surfaces render only their own content. Unchanged usage insights preserve their DOM and keyboard focus; chart pointer updates run at most once per animation frame. Stable source JSON and compact transcript usage records are cached by file identity and invalidated when the file changes; the transcript cache is bounded to 16 MiB and 256 entries.
+The server binds to `127.0.0.1` and has no authentication, so do not put it behind a public proxy. Electron windows are sandboxed, without Node integration, behind a narrow preload bridge. The dashboard itself loads nothing from the internet; only the provider CLIs make network requests. See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
-The subscription command center shows each Codex account’s tightest reported allowance, every usage window, local reset times, credits, and snapshot freshness. Missing or expired allowances stay unreported. Other providers show only the plan and allowance metadata available locally; limits are never inferred from estimated API cost. Overall totals and daily series are recomputed from the selected 7/30/90-day or lifetime provider snapshot on every sync.
+## Automatic local updates
 
-## Dashboard visuals
+On an Apple silicon Mac, Pulse can rebuild and install itself after each push to `main`:
 
-The full dashboard includes account gauges and an upcoming reset timeline, actual daily usage sparklines, a daily activity heatmap, provider-share donut, and token composition chart. Cost/token and date-range controls drive the usage views; subscription windows stay tied to the current provider snapshot. The heatmap shows at most 90 daily records and labels longer ranges. Model and daily breakdowns share provider and text filters.
+```bash
+npm run updater:enable   # Check GitHub every 60 seconds while logged in
+npm run updater:status   # Last check, installed commit, and any error
+npm run updater:check    # Check now
+npm run updater:disable
+```
 
-Run `npm test` for quota, reset, missing-data, cache, and desktop-bridge regressions. Run `npm run desktop:smoke` to verify both Electron surfaces against a real local snapshot.
+Enabling this builds and runs future code from `main` automatically. Leave it off if you prefer to review updates first.
 
-Claude subscription names are read from `claude auth status --json` and refreshed once per minute. Only plan and connection metadata reach the dashboard; quota windows remain independently reported.
+Each new commit is built in a private checkout under `~/Library/Application Support/Pulse Updater`, never in your working copy. It must pass the tests, signature verification, and the packaged smoke test before it replaces `/Applications/Pulse.app`. If the new app does not show live data, the previous one is restored. Failed commits retry with backoff. Run `updater:enable` again after changing the updater or moving Node.
 
-Claude usage windows are fetched separately from historical token totals through the installed Claude CLI’s authenticated `get_usage` control request. No model prompt is sent. The main dashboard, compact view, and menu bar show both five-hour and weekly headroom. Only sanitized utilization/reset data is cached locally. Provider cooldowns persist across app restarts, and cached allowances are labelled with their source and age; elapsed windows become unknown until refreshed.
+## Releases and website
 
-The dashboard opens with Claude and Codex subscription allowances. Date-range controls apply to the usage history below; current quota windows are independent of that range. Account details, usage patterns, and source diagnostics expand on demand, and navigation opens any collapsed section it targets. The compact view also puts subscription usage first.
+DMGs are attached to GitHub Releases. Each release includes a `Pulse-arm64.dmg` asset, which the website's download button links to. Vercel builds the website from `vercel.json` on each push.
 
-## Data prerequisites and limitations
+## License
 
-Historical Codex/Claude totals and model pricing use local T3 Code cache files at `~/.t3/userdata/usage-scan-cache.json` and `usage-model-rates.json`. Pulse does not create these source caches. Without them, historical coverage or pricing can be incomplete even when live CLI allowances are available. Provider CLI protocols can change; report compatibility issues with CLI versions and sanitized fixtures.
-
-The dashboard server binds to `127.0.0.1`. Do not expose it through a public proxy: usage data is personal and the API has no authentication. Provider CLIs make authenticated network requests; the browser dashboard also loads Google Fonts. Local-first does not mean fully offline.
-
-## Contributing and security
-
-Bug reports, documentation improvements, accessibility fixes, and provider adapters are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and data-handling expectations, and [SECURITY.md](SECURITY.md) to report vulnerabilities privately. Contributions are made under the existing [MIT license](LICENSE). `private: true` in `package.json` prevents accidental npm publication; it does not restrict source use.
+[MIT](LICENSE). The bundled Manrope and DM Mono fonts use the [SIL Open Font License](app/fonts/OFL.txt).

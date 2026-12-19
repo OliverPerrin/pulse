@@ -1,0 +1,4 @@
+/* Latin subsets, self-hosted so Pulse never contacts a font service. Licence: OFL.txt */
+@font-face { font-family: "Manrope"; font-weight: 400 800; font-display: swap; src: url("manrope.woff2") format("woff2"); }
+@font-face { font-family: "DM Mono"; font-weight: 400; font-display: swap; src: url("dm-mono-400.woff2") format("woff2"); }
+@font-face { font-family: "DM Mono"; font-weight: 500; font-display: swap; src: url("dm-mono-500.woff2") format("woff2"); }

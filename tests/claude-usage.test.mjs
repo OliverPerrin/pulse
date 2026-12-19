@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { markClaudeUsageStale, normalizeClaudeUsage } from '../claude-usage.mjs';
+import { markClaudeUsageStale, normalizeClaudeUsage } from '../server/claude-usage.mjs';
 
 const now = Date.parse('2026-09-30T12:00:00Z');
 const future = '2026-09-30T15:00:00Z';
@@ -11,7 +11,7 @@ const subscription = {
 test('Claude provider usage normalizes independent 5-hour and weekly allowances', () => {
   const result = normalizeClaudeUsage({ rate_limits: {
     five_hour: { utilization: 13.5, resets_at: future },
-    seven_day: { utilization: 61, resets_at: '2026-10-04T12:00:00Z' }
+    seven_day: { utilization: 61, resets_at: '2026-10-04T12:00:00.563467+00:00' }
   } }, { subscription, now });
   assert.equal(result.plan, 'Pro');
   assert.equal(result.status, 'available');
@@ -87,7 +87,7 @@ test('Claude snapshot is an allowlist and never forwards credentials or account 
   assert.ok(!JSON.stringify(result).includes(secret));
   assert.equal(result.limits.length, 1);
   assert.equal(result.connected, true);
-  assert.deepEqual(Object.keys(result).sort(), ['bankedResets', 'connected', 'fetchedAt', 'limits', 'note', 'plan', 'planSource', 'source', 'stale', 'status', 'subscriptionFetchedAt', 'unreported']);
+  assert.deepEqual(Object.keys(result).sort(), ['bankedResets', 'connected', 'fetchedAt', 'limits', 'note', 'plan', 'planSource', 'stale', 'status', 'subscriptionFetchedAt', 'unreported']);
   for (const unsafeSubscription of [null, { ...subscription, connected: false }, { ...subscription, plan: secret }, { ...subscription, planSource: 'configured' }]) {
     const sanitized = normalizeClaudeUsage({}, { subscription: unsafeSubscription, now });
     assert.equal(sanitized.plan, 'Not reported');
@@ -118,21 +118,4 @@ test('cached usage retains the original observation time and expires each quota 
   assert.equal(afterReset.fetchedAt, now);
   assert.equal(afterReset.reason, 'timeout');
   assert.equal(original.limits[0].remaining, 25, 'cache normalization never mutates its source');
-});
-
-test('web usage retains its verified source through cache normalization and arbitrary source strings are discarded', () => {
-  const payload = { rate_limits: { five_hour: { utilization: 47, resets_at: future }, seven_day: { utilization: 4, resets_at: '2026-10-04T20:59:59.563467+00:00' } } };
-  const fresh = normalizeClaudeUsage(payload, { subscription, now, source: 'claude_web' });
-  assert.equal(fresh.source, 'claude_web');
-  assert.equal(fresh.note, 'Claude usage page · provider-reported usage');
-  assert.equal(fresh.limits[0].remaining, 53);
-  assert.equal(fresh.limits[1].remaining, 96);
-  const cached = markClaudeUsageStale(fresh, { now: now + 30_000, reason: 'rate_limit' });
-  assert.equal(cached.source, 'claude_web');
-  assert.equal(cached.note, 'Claude usage page · cached provider usage');
-  assert.equal(cached.fetchedAt, now);
-  assert.equal(cached.limits[0].remaining, 53);
-  const defaultSource = normalizeClaudeUsage(payload, { now, source: 'private-secret-marker' });
-  assert.equal(defaultSource.source, 'claude_code');
-  assert.equal(markClaudeUsageStale({ ...defaultSource, source: 'private-secret-marker' }).source, 'claude_code');
 });

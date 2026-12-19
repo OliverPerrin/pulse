@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bankedResets } from '../reset-credits.mjs';
-import { normalizeCodexAccount, stabilizeCodexAccount } from '../server.mjs';
-import { normalizeClaudeUsage, markClaudeUsageStale } from '../claude-usage.mjs';
-import { createClaudeUsageMonitor } from '../claude-cache.mjs';
+import { bankedResets } from '../server/reset-credits.mjs';
+import { normalizeCodexAccount, stabilizeCodexAccount } from '../server/codex.mjs';
+import { normalizeClaudeUsage, markClaudeUsageStale } from '../server/claude-usage.mjs';
+import { createClaudeUsageMonitor } from '../server/claude-monitor.mjs';
 
 test('Codex uses the top-level reset-credit count, including zero and capped detail lists', () => {
   for (const count of [0, 1, 8]) {

@@ -1,5 +1,5 @@
-export const MAIN_WINDOW_SIZE = { width: 1440, height: 900 };
-export const MAIN_WINDOW_MINIMUM = { width: 720, height: 520 };
+const MAIN_WINDOW_SIZE = { width: 1440, height: 900 };
+const MAIN_WINDOW_MINIMUM = { width: 720, height: 520 };
 
 function validBounds(bounds) {
   return bounds && ['x', 'y', 'width', 'height'].every((key) => Number.isFinite(bounds[key]))

@@ -4,23 +4,25 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runSmokeTest, waitForSnapshot } from './smoke.mjs';
+import { emptyTrayStatus, sanitizeTrayStatus, trayMenuLabels, trayTitle, trayTooltip } from './tray-status.mjs';
 import { minimumWindowSize, restoreWindowState, trayWindowBounds } from './window-state.mjs';
 
 const { app, BrowserWindow, ipcMain, Menu, screen, shell, Tray } = electronMain;
 const { nativeImage } = electronCommon;
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const projectDir = path.dirname(__dirname);
+const desktopDir = path.dirname(fileURLToPath(import.meta.url));
+const iconPath = path.join(desktopDir, '..', 'app', 'icon.png');
 const isMac = process.platform === 'darwin';
 const isDevelopment = !app.isPackaged;
+const option = name => {
+  const index = process.argv.indexOf(name);
+  return index < 0 ? null : process.argv[index + 1];
+};
 const smokeTest = process.argv.includes('--smoke-test');
-const screenshotsIndex = process.argv.indexOf('--smoke-screenshots-dir');
-const smokeScreenshotsDir = smokeTest && screenshotsIndex >= 0 ? process.argv[screenshotsIndex + 1] : null;
-const readyFileIndex = process.argv.indexOf('--updater-ready-file');
-const updaterReadyFile = readyFileIndex >= 0 ? process.argv[readyFileIndex + 1] : null;
+const updaterReadyFile = option('--updater-ready-file');
 const preferredPort = Number(process.env.PULSE_DESKTOP_PORT) || (isDevelopment ? 5188 : 5187);
-const allowedTargets = new Set(['#overview', '#attention', '#limits', '#usage', '#usage-insights', '#accounts', '#breakdown', '#activity-log']);
+const allowedTargets = new Set(['#overview', '#attention', '#limits', '#usage', '#usage-insights', '#sources', '#breakdown', '#activity-log']);
 
 let baseUrl = '';
 let mainWindow = null;
@@ -28,7 +30,7 @@ let pulseServer = null;
 let tray = null;
 let trayWindow = null;
 let isQuitting = false;
-let trayStatus = { lowestRemaining: null, accounts: [], warningCount: 0, paused: false, fetchedAt: null };
+let trayStatus = emptyTrayStatus;
 let applicationIcon = null;
 let windowStateTimer = null;
 
@@ -77,7 +79,7 @@ function listen(server, port) {
 
 async function startLocalServer() {
   expandCliPath();
-  ({ server: pulseServer } = await import('../server.mjs'));
+  ({ server: pulseServer } = await import('../server/index.mjs'));
   let selectedPort;
   try {
     selectedPort = await listen(pulseServer, preferredPort);
@@ -89,13 +91,9 @@ async function startLocalServer() {
   return baseUrl;
 }
 
-function iconPath() {
-  return path.join(projectDir, 'marketing', 'assets', 'pulse-icon.png');
-}
-
 function rendererPreferences({ backgroundThrottling = true } = {}) {
   return {
-    preload: path.join(__dirname, 'preload.cjs'),
+    preload: path.join(desktopDir, 'preload.cjs'),
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
@@ -167,7 +165,7 @@ async function createMainWindow() {
     backgroundColor: '#15171c',
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
     trafficLightPosition: isMac ? { x: 17, y: 19 } : undefined,
-    icon: iconPath(),
+    icon: iconPath,
     webPreferences: rendererPreferences()
   });
   secureWindow(mainWindow);
@@ -264,69 +262,22 @@ function toggleTrayWindow(bounds = tray?.getBounds()) {
   trayWindow.focus();
 }
 
-function safePercent(value, fallback = null) {
-  if (value === null || value === undefined || typeof value === 'boolean' || String(value).trim() === '') return fallback;
-  const number = Number(value);
-  return Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : fallback;
-}
+let shownTitle = null;
+let shownTooltip = null;
 
-function displayPercent(value) {
-  const percent = safePercent(value);
-  if (percent === null) return null;
-  return percent <= 0 ? 0 : Math.max(1, Math.round(percent));
-}
-
-function trayWindowPercent(window) {
-  return displayPercent(safePercent(window?.displayRemaining, window?.remaining));
-}
-
-function trayWindowLabel(window) {
-  const percent = trayWindowPercent(window);
-  return percent === null ? '—' : `${percent}%`;
-}
-
-function trayAccountTag(account, index) {
-  return account.identityTag || `C${index + 1}`;
-}
-
-let trayPresentation = { title: null, tooltip: null };
-
-function updateTrayPresentation() {
-  if (!tray) return;
-  const remaining = Number.isFinite(trayStatus.lowestRemaining) ? `${displayPercent(trayStatus.lowestRemaining)}%` : '—';
-  const health = trayStatus.paused ? 'sync paused' : 'sync healthy';
-  const warnings = trayStatus.warningCount === 1 ? '1 warning' : `${trayStatus.warningCount} warnings`;
-  const accountTitle = trayStatus.accounts.map((account, index) => {
-    const values = account.windows.map((window) => trayWindowLabel(window)).join('/');
-    return `${trayAccountTag(account, index)} ${values || '—'}`;
-  }).join(' · ');
-  const accountTooltip = trayStatus.accounts.map((account, index) => {
-    const windows = account.windows.map((window) => `${window.tag} ${trayWindowLabel(window)}`).join(', ');
-    return `${trayAccountTag(account, index)} ${account.profile}: ${windows || 'not reported'}`;
-  }).join(' · ');
-  const tooltip = `Pulse · ${accountTooltip || `${remaining} lowest headroom`} · ${warnings} · ${health}`;
-  // A status payload arrives on every renderer poll, but the menu-bar text only
-  // changes when a percentage actually moves. Skipping no-op AppKit writes keeps
-  // the item from redrawing several times a minute for nothing.
-  if (tooltip !== trayPresentation.tooltip) {
-    tray.setToolTip(tooltip);
-    trayPresentation.tooltip = tooltip;
-  }
-  if (isMac && accountTitle !== trayPresentation.title) {
-    tray.setTitle(accountTitle, { fontType: 'monospacedDigit' });
-    trayPresentation.title = accountTitle;
-  }
+// A status report arrives on every poll, but the text rarely changes. Skipping
+// the rest keeps the menu-bar item from redrawing for nothing.
+function updateTray() {
+  const tooltip = trayTooltip(trayStatus);
+  const title = trayTitle(trayStatus);
+  if (tooltip !== shownTooltip) tray?.setToolTip(tooltip);
+  if (isMac && title !== shownTitle) tray?.setTitle(title, { fontType: 'monospacedDigit' });
+  if (tray) [shownTitle, shownTooltip] = [title, tooltip];
 }
 
 function trayMenu() {
-  const remaining = Number.isFinite(trayStatus.lowestRemaining) ? `${displayPercent(trayStatus.lowestRemaining)}% lowest headroom` : 'Waiting for usage snapshot';
-  const accountItems = trayStatus.accounts.map((account, index) => ({
-    label: `${trayAccountTag(account, index)} ${account.profile} · ${account.windows.map((window) => `${window.tag} ${trayWindowLabel(window)}`).join(' · ') || 'not reported'}`,
-    enabled: false
-  }));
   return Menu.buildFromTemplate([
-    ...(accountItems.length ? accountItems : [{ label: remaining, enabled: false }]),
-    { label: trayStatus.paused ? 'Sync paused' : 'Sync healthy', enabled: false },
+    ...trayMenuLabels(trayStatus).map(label => ({ label, enabled: false })),
     { type: 'separator' },
     { label: 'Open Pulse', click: () => void showMainWindow('#overview') },
     { label: 'Sync now', click: () => {
@@ -345,13 +296,13 @@ function trayMenu() {
 }
 
 function createTray() {
-  const source = applicationIcon || nativeImage.createFromPath(iconPath());
+  const source = applicationIcon || nativeImage.createFromPath(iconPath);
   const image = source.resize({ width: isMac ? 19 : 20, height: isMac ? 19 : 20, quality: 'best' });
   tray = new Tray(image);
   tray.setToolTip('Pulse · loading local usage');
   tray.on('click', (_event, bounds) => toggleTrayWindow(bounds));
   tray.on('right-click', () => tray.popUpContextMenu(trayMenu()));
-  updateTrayPresentation();
+  updateTray();
 }
 
 function registerIpc() {
@@ -359,34 +310,10 @@ function registerIpc() {
   ipcMain.on('pulse:open-main', (event, target) => {
     if (fromPulse(event)) void showMainWindow(normalizedTarget(target));
   });
-  ipcMain.on('pulse:hide-tray', (event) => {
-    if (fromPulse(event)) trayWindow?.hide();
-  });
   ipcMain.on('pulse:tray-status', (event, payload) => {
-    if (!fromPulse(event) || !payload || typeof payload !== 'object') return;
-    const lowestRemaining = safePercent(payload.lowestRemaining);
-    const accounts = Array.isArray(payload.accounts) ? payload.accounts.slice(0, 8).map((account, index) => ({
-      id: String(account?.id || `codex-account-${index + 1}`).slice(0, 80),
-      providerId: String(account?.providerId || 'codex').slice(0, 40),
-      identityTag: String(account?.identityTag || `C${index + 1}`).slice(0, 12),
-      profile: String(account?.profile || `Codex ${index + 1}`).slice(0, 80),
-      plan: String(account?.plan || 'Unknown').slice(0, 40),
-      windows: Array.isArray(account?.windows) ? account.windows.slice(0, 4).map((window) => ({
-        tag: String(window?.tag || 'LIVE').slice(0, 12),
-        label: String(window?.label || 'Current window').slice(0, 80),
-        remaining: safePercent(window?.remaining),
-        displayRemaining: safePercent(window?.displayRemaining, displayPercent(window?.remaining)),
-        reset: String(window?.reset || 'reset time unavailable').slice(0, 100)
-      })) : []
-    })) : [];
-    trayStatus = {
-      lowestRemaining: Number.isFinite(lowestRemaining) ? Math.max(0, Math.min(100, lowestRemaining)) : null,
-      accounts,
-      warningCount: Math.max(0, Math.min(99, Number(payload.warningCount) || 0)),
-      paused: Boolean(payload.paused),
-      fetchedAt: Number(payload.fetchedAt) || null
-    };
-    updateTrayPresentation();
+    if (!fromPulse(event)) return;
+    trayStatus = sanitizeTrayStatus(payload);
+    updateTray();
   });
 }
 
@@ -413,8 +340,8 @@ function createApplicationMenu() {
 }
 
 async function bootstrap() {
-  applicationIcon = nativeImage.createFromPath(iconPath());
-  if (applicationIcon.isEmpty()) throw new Error(`Pulse icon could not be loaded from ${iconPath()}`);
+  applicationIcon = nativeImage.createFromPath(iconPath);
+  if (applicationIcon.isEmpty()) throw new Error(`Pulse icon could not be loaded from ${iconPath}`);
   if (isMac) {
     app.setActivationPolicy('regular');
     await app.dock?.show();
@@ -435,146 +362,29 @@ async function bootstrap() {
   createTray();
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, fitWindowsToDisplays);
 
-  if (updaterReadyFile && !smokeTest) {
-    // The updater waits for this acknowledgement from the real user profile,
-    // not just a running process or a listening port.
-    const response = await fetch(`${baseUrl}/api/usage?days=30`);
-    if (!response.ok) throw new Error(`Updater startup check: HTTP ${response.status}`);
-    await mainWindow.webContents.executeJavaScript(`(async () => {
-      const deadline = Date.now() + 60000;
-      while (document.querySelector('#connection-title')?.textContent !== 'Your local usage, connected') {
-        if (Date.now() > deadline) throw new Error('Dashboard did not load a live snapshot');
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-    })()`);
-    const metadata = JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'));
-    const temporary = `${updaterReadyFile}.${process.pid}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ pid: process.pid, version: app.getVersion(), commit: metadata.pulseBuildCommit, baseUrl }), { mode: 0o600 });
-    renameSync(temporary, updaterReadyFile);
-  }
-
   if (smokeTest) {
-    const apiResponse = await fetch(`${baseUrl}/api/usage?days=30`);
-    if (!apiResponse.ok) throw new Error(`Usage API returned HTTP ${apiResponse.status}`);
-    const apiSnapshot = await apiResponse.json();
-    const imageChecks = await Promise.all([mainWindow, trayWindow].map((window) => window.webContents.executeJavaScript(`
-      Promise.all([...document.images].map(image => image.decode().then(() => image.naturalWidth > 0, () => false)))
-        .then(results => results.length > 0 && results.every(Boolean))
-    `)));
-    // Loading begins with empty, unreported data. Wait for the first real
-    // snapshot, then render the hidden surfaces as if the user opened them.
-    for (const window of [mainWindow, trayWindow]) sendSurfaceVisibility(window, true);
-    await Promise.all([mainWindow, trayWindow].map((window) => window.webContents.executeJavaScript(`
-      (async () => {
-        const deadline = Date.now() + 60000;
-        while (document.querySelector('#sync-button')?.classList.contains('is-syncing') && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-      })()
-    `)));
-    if (smokeScreenshotsDir) {
-      mkdirSync(smokeScreenshotsDir, { recursive: true });
-      const onboarding = await mainWindow.webContents.executeJavaScript(`document.querySelector('#provider-dialog').open`);
-      if (onboarding) writeFileSync(path.join(smokeScreenshotsDir, 'pulse-setup.png'), (await mainWindow.webContents.capturePage()).toPNG());
-    }
-    await mainWindow.webContents.executeJavaScript(`document.querySelector('#provider-dialog').close()`);
-    await mainWindow.webContents.executeJavaScript(`document.querySelector('.brand').style.transition = 'none'`);
-    mainWindow.webContents.send('pulse:fullscreen-changed', true);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    const fullscreenLogoProbe = await mainWindow.webContents.executeJavaScript(`({
-      fullscreenClass: document.body.classList.contains('desktop-fullscreen'),
-      top: document.querySelector('.brand').getBoundingClientRect().top
-    })`);
-    mainWindow.webContents.send('pulse:fullscreen-changed', false);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    const windowedLogoProbe = await mainWindow.webContents.executeJavaScript(`({
-      fullscreenClass: document.body.classList.contains('desktop-fullscreen'),
-      top: document.querySelector('.brand').getBoundingClientRect().top
-    })`);
-    const [mainProbe, trayProbe] = await Promise.all([
-      mainWindow.webContents.executeJavaScript(`({
-        bridgeReady: Boolean(window.pulseDesktop),
-        nodeIsolated: typeof window.require === 'undefined' && typeof window.process === 'undefined',
-        desktopSurface: document.body.classList.contains('desktop-app-surface'),
-        snapshotLoaded: document.querySelector('#connection-title')?.textContent === 'Connected to your local tools',
-        snapshotTitle: document.querySelector('#connection-title')?.textContent,
-        logoOffsetReady: document.querySelector('.brand').getBoundingClientRect().top >= 58
-      })`),
-      trayWindow.webContents.executeJavaScript(`({
-        bridgeReady: Boolean(window.pulseDesktop),
-        compactMode: document.body.classList.contains('compact-mode'),
-        snapshotLoaded: document.querySelector('#compact-headroom')?.children.length > 0
-          && /API estimate/.test(document.querySelector('#compact-period')?.textContent || ''),
-        snapshotTitle: document.querySelector('#compact-period')?.textContent,
-        resetTimesVisible: /reset/i.test(document.querySelector('#compact-headroom')?.innerText || ''),
-        accountLimitCount: document.querySelectorAll('#compact-headroom .compact-account-limit').length,
-        remainingMeterCount: document.querySelectorAll('#compact-headroom .compact-window-meter').length,
-        fitsWindow: document.documentElement.scrollHeight <= document.documentElement.clientHeight
-      })`)
-    ]);
-    const expectedWindowCount = trayStatus.accounts.reduce((sum, account) => sum + account.windows.length, 0);
-    const resizeChecks = [];
-    const originalBounds = mainWindow.getBounds();
-    for (const [width, height] of [[720, 520], [900, 640], [1440, 900]]) {
-      mainWindow.setSize(width, height, false);
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      resizeChecks.push(await mainWindow.webContents.executeJavaScript(`({
-        width: innerWidth,
-        height: innerHeight,
-        noHorizontalOverflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
-        navigationVisible: [...document.querySelectorAll('.nav-item')].some(item => {
-          const rect = item.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth + 1;
-        })
-      })`));
-      if (smokeScreenshotsDir) {
-        mkdirSync(smokeScreenshotsDir, { recursive: true });
-        const screenshot = await mainWindow.webContents.capturePage();
-        writeFileSync(path.join(smokeScreenshotsDir, `pulse-review-${width}.png`), screenshot.toPNG());
-      }
-    }
-    mainWindow.setBounds(originalBounds, false);
-    saveWindowState();
-    const persistedWindowState = readWindowState();
-    console.log(`PULSE_RESIZE ${JSON.stringify(resizeChecks)}`);
-    console.log(`PULSE_SNAPSHOT ${JSON.stringify({ main: mainProbe.snapshotTitle, tray: trayProbe.snapshotTitle })}`);
-    const result = {
-      baseUrl,
-      apiSnapshotValid: Number.isFinite(apiSnapshot.fetchedAt)
-        && !/preview|loading/i.test(apiSnapshot.mode || '')
-        && Array.isArray(apiSnapshot.providers) && Array.isArray(apiSnapshot.codexAccounts),
-      dashboardImagesLoaded: imageChecks.every(Boolean),
-      mainLoaded: mainWindow?.webContents.getURL().includes('surface=desktop') || false,
-      trayLoaded: trayWindow?.webContents.getURL().includes('surface=tray') || false,
-      iconLoaded: !nativeImage.createFromPath(iconPath()).isEmpty(),
-      dockIconVisible: !isMac || Boolean(app.dock?.isVisible()),
-      rendererSandboxed: mainProbe.nodeIsolated && trayProbe.bridgeReady,
-      liveSnapshotReady: mainProbe.snapshotLoaded && trayProbe.snapshotLoaded,
-      mainBridgeReady: mainProbe.bridgeReady && mainProbe.desktopSurface && mainProbe.logoOffsetReady,
-      fullscreenLogoResponsive: fullscreenLogoProbe.fullscreenClass
-        && fullscreenLogoProbe.top >= 0 && fullscreenLogoProbe.top < 58
-        && !windowedLogoProbe.fullscreenClass
-        && windowedLogoProbe.top >= 58,
-      windowResizeResponsive: resizeChecks.every((probe) => probe.noHorizontalOverflow && probe.navigationVisible),
-      windowStatePersisted: JSON.stringify(persistedWindowState?.bounds) === JSON.stringify(mainWindow.getNormalBounds())
-        && persistedWindowState?.maximized === mainWindow.isMaximized(),
-      trayCompactReady: trayProbe.compactMode
-        && (expectedWindowCount === 0 || trayProbe.resetTimesVisible)
-        && trayProbe.accountLimitCount === trayStatus.accounts.length
-        && trayProbe.remainingMeterCount === expectedWindowCount
-        && trayProbe.fitsWindow,
-      trayStatusReported: Number.isFinite(trayStatus.fetchedAt) && trayStatus.accounts.length > 0
-        && (trayStatus.lowestRemaining === null || Number.isFinite(trayStatus.lowestRemaining)),
-      menuBarAllAccountsReady: !isMac || (trayStatus.accounts.length > 0
-        && trayStatus.accounts.every((account, index) => tray.getTitle().includes(`${trayAccountTag(account, index)} `)))
-    };
-    console.log(`PULSE_SMOKE ${JSON.stringify(result)}`);
-    isQuitting = true;
-    const failed = Object.entries(result).filter(([key, value]) => key !== 'baseUrl' && value !== true);
-    if (failed.length) throw new Error(`Smoke checks failed: ${failed.map(([key]) => key).join(', ')}`);
+    await runSmokeTest({
+      baseUrl, mainWindow, trayWindow, tray, isMac, saveWindowState, readWindowState,
+      iconLoaded: !applicationIcon.isEmpty(),
+      dockVisible: !isMac || app.dock.isVisible(),
+      getTrayStatus: () => trayStatus,
+      screenshotsDir: option('--smoke-screenshots-dir')
+    });
     clearTimeout(smokeTimeout);
-    setTimeout(() => app.quit(), 120);
+    app.quit();
+  } else if (updaterReadyFile) {
+    await acknowledgeUpdate();
   }
+}
+
+// The updater waits for this file. It proves that the dashboard shows live
+// data in the real user profile, not just that a process started.
+async function acknowledgeUpdate() {
+  if (!await waitForSnapshot(mainWindow)) throw new Error('Dashboard did not load a live snapshot');
+  const { pulseBuildCommit: commit } = JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'));
+  const temporary = `${updaterReadyFile}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify({ pid: process.pid, version: app.getVersion(), commit, baseUrl }), { mode: 0o600 });
+  renameSync(temporary, updaterReadyFile);
 }
 
 app.on('second-instance', () => { void showMainWindow('#overview'); });

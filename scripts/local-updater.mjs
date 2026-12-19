@@ -1,3 +1,6 @@
+// Opt-in updater: builds each new commit on GitHub main and swaps it into
+// /Applications, rolling back if the new app does not show live data. A launchd
+// agent runs a copy of this file, so it must not import anything from the repo.
 import { promises as fs, constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -21,11 +24,13 @@ export async function readJson(file, fallback = null) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
 }
+
 export async function atomicJson(file, value) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   await fs.rename(temporary, file);
 }
+
 const exists = async file => fs.lstat(file).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 const hashFile = async file => createHash('sha256').update(await fs.readFile(file)).digest('hex');
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
@@ -101,6 +106,7 @@ function paths(config) {
     journal: path.join(STATE, 'transaction.json'), receipt: path.join(STATE, 'installed.json')
   };
 }
+
 async function prepareTransactionDir(p) {
   if (await exists(p.transactionDir)) {
     const stat = await fs.lstat(p.transactionDir);
@@ -111,6 +117,7 @@ async function prepareTransactionDir(p) {
   }
   if (await exists(p.target) && (await fs.lstat(p.target)).isSymbolicLink()) throw new Error('Refusing to replace a symlinked app');
 }
+
 async function appPids(target) {
   const executable = path.join(target, 'Contents', 'MacOS', 'Pulse');
   const { output } = await run('/bin/ps', ['-axo', 'pid=,command=']);
@@ -119,6 +126,7 @@ async function appPids(target) {
     return match && (match[2] === executable || match[2].startsWith(`${executable} `)) ? [Number(match[1])] : [];
   });
 }
+
 async function stopApp(target) {
   const pids = await appPids(target);
   for (const pid of pids) {
@@ -131,16 +139,19 @@ async function stopApp(target) {
   }
   throw new Error('Pulse did not quit; leaving its bundle untouched');
 }
+
 async function verifyBundle(target) {
   const { output } = await run('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleIdentifier', path.join(target, 'Contents', 'Info.plist')]);
   if (output.trim() !== APP_ID) throw new Error(`Unexpected app identity at ${target}`);
   await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', target]);
 }
+
 async function smoke(target) {
   const { output } = await run(path.join(target, 'Contents', 'MacOS', 'Pulse'), ['--smoke-test'], { timeout: 120000 });
   const result = validateSmoke(output);
   await log(`Smoke passed: ${JSON.stringify(result)}`);
 }
+
 async function launchApp(target, candidate = null) {
   const readyFile = path.join(STATE, `ready-${randomUUID()}.json`);
   const args = ['-a', target];
@@ -159,6 +170,7 @@ async function launchApp(target, candidate = null) {
     throw new Error(candidate ? 'Installed app did not acknowledge a live dashboard' : 'Previous app did not reopen');
   } finally { await fs.rm(readyFile, { force: true }); }
 }
+
 const realOps = { verify: verifyBundle, smoke, isRunning: async target => (await appPids(target)).length > 0, stop: stopApp, launch: launchApp };
 
 export async function recoverTransaction(p, ops = realOps) {
@@ -222,76 +234,105 @@ async function rotateLog(file) {
   const stat = await fs.stat(file).catch(() => null);
   if (stat?.size > 2_000_000) { await fs.rm(`${file}.previous`, { force: true }); await fs.rename(file, `${file}.previous`); }
 }
+
+function gitClient(config, env) {
+  const git = (args, options = {}) => run(config.git, args, { env, ...options });
+  return {
+    git,
+    async remoteHead() {
+      const { output } = await git(['ls-remote', '--exit-code', config.remote, `refs/heads/${config.branch}`], { timeout: 30000 });
+      const sha = output.trim().split(/\s+/)[0];
+      if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Remote main did not return a commit');
+      return sha;
+    }
+  };
+}
+
+/** Checks out the branch tip in the private clone and returns its commit. */
+async function checkOut(config, git, checkout, commit) {
+  if (!(await exists(checkout))) await git(['clone', '--no-checkout', '--single-branch', '--branch', config.branch, config.remote, checkout], { timeout: 180000 });
+  const origin = (await git(['remote', 'get-url', 'origin'], { cwd: checkout })).output.trim();
+  if (origin !== config.remote) throw new Error('Updater checkout has an unexpected remote');
+  await git(['fetch', '--prune', 'origin', `+refs/heads/${config.branch}:refs/remotes/origin/${config.branch}`], { cwd: checkout, timeout: 180000 });
+  const fetched = (await git(['rev-parse', `refs/remotes/origin/${config.branch}`], { cwd: checkout })).output.trim();
+  if (fetched === commit) {
+    await git(['checkout', '--force', '--detach', commit], { cwd: checkout });
+    await git(['clean', '-fdx'], { cwd: checkout });
+  }
+  return fetched;
+}
+
+/** Installs dependencies, runs the tests, and packages the app. */
+async function build(config, env, checkout, commit) {
+  for (const args of [['ci', '--no-audit', '--no-fund'], ['test'], ['run', 'desktop:pack', '--', `--config.extraMetadata.pulseBuildCommit=${commit}`]]) {
+    const result = await run(config.npm, args, { cwd: checkout, env, timeout: 900000 });
+    await log(result.output.trim());
+  }
+  const bundle = path.join(checkout, 'release', 'mac-arm64', 'Pulse.app');
+  await verifyBundle(bundle);
+  return { bundle, version: (await readJson(path.join(checkout, 'package.json'))).version };
+}
+
+const archiveHash = app => hashFile(path.join(app, 'Contents', 'Resources', 'app.asar'));
+
+async function isInstalled(p, commit) {
+  const receipt = await readJson(p.receipt);
+  return receipt?.commit === commit && await exists(path.join(p.target, 'Contents', 'Resources', 'app.asar')) && await archiveHash(p.target) === receipt.archiveSha256;
+}
+
 async function check() {
   const config = await readJson(CONFIG);
   if (!config) throw new Error('Run npm run updater:enable first');
   logFile = path.join(STATE, 'updater.log');
   const releaseLock = await acquireLock(path.join(STATE, 'lock'));
-  if (!releaseLock) { console.log('An updater check is already running.'); return; }
-  let commit = null;
+  if (!releaseLock) {
+    console.log('An updater check is already running.');
+    return;
+  }
   const statusFile = path.join(STATE, 'status.json');
   const prior = await readJson(statusFile, {});
-  const status = async (phase, more = {}) => atomicJson(statusFile, { ...prior, phase, checkedAt: new Date().toISOString(), ...more });
+  const status = (phase, more = {}) => atomicJson(statusFile, { ...prior, phase, checkedAt: new Date().toISOString(), ...more });
   const p = paths(config);
+  let commit = null;
   try {
     await rotateLog(logFile);
     await rotateLog(path.join(STATE, 'launchd.log'));
     await prepareTransactionDir(p);
     await recoverTransaction(p);
     const env = { ...process.env, PATH: config.path };
-    const git = (args, options = {}) => run(config.git, args, { env, ...options });
-    const remoteHead = async () => {
-      const { output } = await git(['ls-remote', '--exit-code', config.remote, `refs/heads/${config.branch}`], { timeout: 30000 });
-      const sha = output.trim().split(/\s+/)[0];
-      if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Remote main did not return a commit');
-      return sha;
-    };
+    const { git, remoteHead } = gitClient(config, env);
+    const settled = { error: null, failures: 0, retryAt: null };
+
     await status('checking');
     commit = await remoteHead();
-    const receipt = await readJson(p.receipt);
-    const archive = path.join(p.target, 'Contents', 'Resources', 'app.asar');
-    if (receipt?.commit === commit && await exists(archive) && await hashFile(archive) === receipt.archiveSha256) {
-      await status('up-to-date', { remoteCommit: commit, installedCommit: commit, error: null, failures: 0, retryAt: null });
-      return;
-    }
-    if (prior.failedCommit === commit && Date.now() < Date.parse(prior.retryAt || '')) {
-      await status('retry-wait', { remoteCommit: commit });
-      return;
-    }
+    if (await isInstalled(p, commit)) return await status('up-to-date', { remoteCommit: commit, installedCommit: commit, ...settled });
+    if (prior.failedCommit === commit && Date.now() < Date.parse(prior.retryAt || '')) return await status('retry-wait', { remoteCommit: commit });
+
     await log(`Building ${config.branch} ${commit}`);
     await status('building', { remoteCommit: commit, error: null });
     const checkout = path.join(STATE, 'checkout');
-    if (!(await exists(checkout))) await git(['clone', '--no-checkout', '--single-branch', '--branch', config.branch, config.remote, checkout], { timeout: 180000 });
-    const origin = (await git(['remote', 'get-url', 'origin'], { cwd: checkout })).output.trim();
-    if (origin !== config.remote) throw new Error('Updater checkout has an unexpected remote');
-    await git(['fetch', '--prune', 'origin', `+refs/heads/${config.branch}:refs/remotes/origin/${config.branch}`], { cwd: checkout, timeout: 180000 });
-    const fetched = (await git(['rev-parse', `refs/remotes/origin/${config.branch}`], { cwd: checkout })).output.trim();
-    if (fetched !== commit) { await status('superseded', { remoteCommit: fetched }); return; }
-    await git(['checkout', '--force', '--detach', commit], { cwd: checkout });
-    await git(['clean', '-fdx'], { cwd: checkout });
-    for (const args of [['ci', '--no-audit', '--no-fund'], ['test'], ['run', 'desktop:pack', '--', `--config.extraMetadata.pulseBuildCommit=${commit}`]]) {
-      const result = await run(config.npm, args, { cwd: checkout, env, timeout: 900000 });
-      await log(result.output.trim());
-    }
-    const metadata = await readJson(path.join(checkout, 'package.json'));
-    const built = path.join(checkout, 'release', 'mac-arm64', 'Pulse.app');
-    await verifyBundle(built);
-    if (await remoteHead() !== commit) { await status('superseded', { remoteCommit: commit }); return; }
+    const fetched = await checkOut(config, git, checkout, commit);
+    if (fetched !== commit) return await status('superseded', { remoteCommit: fetched });
+    const { bundle, version } = await build(config, env, checkout, commit);
+    if (await remoteHead() !== commit) return await status('superseded', { remoteCommit: commit });
+
     await fs.rm(p.staged, { recursive: true, force: true });
-    await run('/usr/bin/ditto', [built, p.staged], { timeout: 120000 });
-    const candidate = { commit, version: metadata.version, archiveSha256: await hashFile(path.join(p.staged, 'Contents', 'Resources', 'app.asar')) };
+    await run('/usr/bin/ditto', [bundle, p.staged], { timeout: 120000 });
+    const candidate = { commit, version, archiveSha256: await archiveHash(p.staged) };
     await status('installing', { remoteCommit: commit });
     const installed = await installPreparedBundle(p, candidate, { ...realOps, beforeSwap: async () => {
       if (await remoteHead() !== commit) throw new Error('GitHub main changed during validation; waiting for the next check');
     } });
-    await status('updated', { remoteCommit: commit, installedCommit: commit, installedAt: installed.installedAt, error: null, failedCommit: null, failures: 0, retryAt: null });
-    await log(`Installed Pulse ${metadata.version} from ${commit}${installed.backup ? `; rollback: ${installed.backup}` : ''}`);
+    await status('updated', { remoteCommit: commit, installedCommit: commit, installedAt: installed.installedAt, failedCommit: null, ...settled });
+    await log(`Installed Pulse ${version} from ${commit}${installed.backup ? `; rollback: ${installed.backup}` : ''}`);
   } catch (error) {
     const failures = prior.failedCommit === commit ? (prior.failures || 0) + 1 : 1;
     await status('failed', { error: error.message, failedCommit: commit, failures, retryAt: new Date(Date.now() + retryDelay(failures)).toISOString() });
     await log(`FAILED: ${error.message}`);
     throw error;
-  } finally { await releaseLock(); }
+  } finally {
+    await releaseLock();
+  }
 }
 
 const xml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -307,6 +348,7 @@ export function launchAgent(config) {
 <key>StandardErrorPath</key><string>${xml(path.join(STATE, 'launchd.log'))}</string>
 </dict></plist>\n`;
 }
+
 async function executable(name) {
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
     const candidate = path.join(dir, name);
@@ -314,6 +356,7 @@ async function executable(name) {
   }
   throw new Error(`Cannot find ${name} on PATH`);
 }
+
 async function enable() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('This updater targets Apple silicon macOS');
   const repository = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -333,6 +376,7 @@ async function enable() {
   await run('/bin/launchctl', ['bootstrap', domain(), PLIST]);
   console.log(`Enabled: checking GitHub main every 60 seconds.\nStatus: npm run updater:status\nLog: ${path.join(STATE, 'updater.log')}`);
 }
+
 async function main() {
   if (process.platform !== 'darwin') throw new Error('Local updates require macOS');
   const command = process.argv[2] || 'status';
@@ -352,6 +396,7 @@ async function main() {
   }
   throw new Error(`Unknown command: ${command}`);
 }
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
     stopping = true;
